@@ -1,70 +1,212 @@
-const axios = require('axios');
-const fs = require('fs');
-const path = require('path');
-const os = require('os');
+const axios = require("axios");
 
-async function getStreamFromURL(url) {
-  const response = await axios.get(url, { responseType: 'stream' });
-  return response.data;
+const API_LIST = [
+	{
+		name: "Neon Search",
+		url: "https://lyric-search-neon.vercel.app/kshitiz"
+	}
+];
+
+const http = axios.create({
+	timeout: 15000,
+	headers: {
+		"User-Agent": "Mozilla/5.0"
+	}
+});
+
+function cleanText(text) {
+	return String(text || "")
+		.replace(/[\r\n]+/g, " ")
+		.trim();
 }
 
-async function fetchTikTokVideos(query) {
-  try {
-    const response = await axios.get(`https://lyric-search-neon.vercel.app/kshitiz?keyword=${query}`);
-    return response.data;
-  } catch (error) {
-    console.error(error);
-    return null;
-  }
+async function searchAPI(query) {
+	for (const api of API_LIST) {
+		try {
+			const response = await http.get(api.url, {
+				params: {
+					keyword: query
+				}
+			});
+
+			const data = response.data;
+
+			if (Array.isArray(data) && data.length)
+				return data;
+
+			if (Array.isArray(data?.data) && data.data.length)
+				return data.data;
+
+			if (Array.isArray(data?.results) && data.results.length)
+				return data.results;
+
+		} catch (error) {
+			console.error(
+				`[anisearch:${api.name}]`,
+				error.message
+			);
+		}
+	}
+
+	return null;
+}
+
+function getVideoLink(video) {
+	return (
+		video.webVideoUrl ||
+		video.videoPageUrl ||
+		video.url ||
+		video.shareUrl ||
+		null
+	);
 }
 
 module.exports = {
-  config: {
-    name: "anisearch",
-    aliases: [],
-    author: "Vex_kshitiz",
-    version: "1.0",
-    shortDescription: {
-      en: "get anime edit",
-    },
-    longDescription: {
-      en: "search for anime edits video",
-    },
-    category: "media",
-    guide: {
-      en: "{p}{n} [query]",
-    },
-  },
-  onStart: async function ({ api, event, args }) {
-     api.setMessageReaction("✨", event.messageID, (err) => {}, true);
-    const query = args.join(' ');
-    const modifiedQuery = `${query} anime edit`;
+	config: {
+		name: "anisearch",
+		aliases: ["animeedit", "aedit"],
+		version: "2.0.0",
+		author: "Zynx",
+		countDown: 3,
+		role: 0,
+		shortDescription: "Search anime edit videos",
+		longDescription: "Search anime edit video results",
+		category: "media",
+		guide: {
+			en: "{pn} [anime name]"
+		}
+	},
 
-    const videos = await fetchTikTokVideos(modifiedQuery);
+	onStart: async function ({ api, event, args }) {
+		const query = args.join(" ").trim();
 
-    if (!videos || videos.length === 0) {
-      api.sendMessage({ body: `${query} not found.` }, event.threadID, event.messageID);
-      return;
-    }
+		if (!query) {
+			return api.sendMessage(
+				"╭━━━〔 ALO • ANIME SEARCH 〕━━━╮\n\n" +
+				"⚠ Enter an anime name.\n\n" +
+				"Example:\n" +
+				"anisearch gojo edit\n\n" +
+				"╰━━━〔 ZYNX 〕━━━╯",
+				event.threadID,
+				event.messageID
+			);
+		}
 
-    const selectedVideo = videos[Math.floor(Math.random() * videos.length)];
-    const videoUrl = selectedVideo.videoUrl;
+		try {
+			api.setMessageReaction(
+				"🔎",
+				event.messageID,
+				() => {},
+				true
+			);
 
-    if (!videoUrl) {
-      api.sendMessage({ body: 'Error: Video not found.' }, event.threadID, event.messageID);
-      return;
-    }
+			const searchQuery = `${query} anime edit`;
 
-    try {
-      const videoStream = await getStreamFromURL(videoUrl);
+			const videos = await searchAPI(searchQuery);
 
-      await api.sendMessage({
-        body: ``,
-        attachment: videoStream,
-      }, event.threadID, event.messageID);
-    } catch (error) {
-      console.error(error);
-      api.sendMessage({ body: 'An error occurred while processing the video.\nPlease try again later.' }, event.threadID, event.messageID);
-    }
-  },
+			if (!videos || !videos.length) {
+				api.setMessageReaction(
+					"❌",
+					event.messageID,
+					() => {},
+					true
+				);
+
+				return api.sendMessage(
+					`╭━━〔 ALO • SEARCH 〕━━╮\n\n` +
+					`❌ No results found\n` +
+					`🔎 Query: ${query}\n\n` +
+					`╰━━━━━━━━━━━━╯`,
+					event.threadID,
+					event.messageID
+				);
+			}
+
+			const results = videos
+				.slice(0, 10)
+				.map((video, index) => ({
+					index: index + 1,
+					title: cleanText(
+						video.title ||
+						video.description ||
+						query
+					),
+					author: cleanText(
+						video.author ||
+						video.username ||
+						video.creator ||
+						"Unknown"
+					),
+					link: getVideoLink(video)
+				}));
+
+			const valid = results.filter(
+				video => video.link
+			);
+
+			if (!valid.length) {
+				return api.sendMessage(
+					"❌ Search results found, but no usable video page links were returned.",
+					event.threadID,
+					event.messageID
+				);
+			}
+
+			const output = [
+				"╭━━━〔 ALO • ANIME EDIT 〕━━━╮",
+				"",
+				" ◈ SEARCH : COMPLETED",
+				` ◈ QUERY : ${query}`,
+				` ◈ RESULTS : ${valid.length}`,
+				"",
+				"━━━━━━━━━━━━━━━━━━"
+			];
+
+			for (const item of valid) {
+				output.push(
+					`[${String(item.index).padStart(2, "0")}] ${item.title}`,
+					`👤 ${item.author}`,
+					`🔗 ${item.link}`,
+					"━━━━━━━━━━━━━━━━━━"
+				);
+			}
+
+			output.push(
+				"",
+				"╰━━━〔 ALO • ZYNX 〕━━━╯"
+			);
+
+			api.setMessageReaction(
+				"✅",
+				event.messageID,
+				() => {},
+				true
+			);
+
+			return api.sendMessage(
+				output.join("\n"),
+				event.threadID,
+				event.messageID
+			);
+
+		} catch (error) {
+			console.error("[anisearch]", error);
+
+			api.setMessageReaction(
+				"❌",
+				event.messageID,
+				() => {},
+				true
+			);
+
+			return api.sendMessage(
+				"╭━━〔 ALO • ERROR 〕━━╮\n\n" +
+				"⚠ Search failed.\n" +
+				"Try again later.\n\n" +
+				"╰━━━━━━━━━━━━╯",
+				event.threadID,
+				event.messageID
+			);
+		}
+	}
 };
