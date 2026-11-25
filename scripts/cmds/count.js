@@ -1,165 +1,267 @@
 module.exports = {
 	config: {
 		name: "count",
-		version: "1.3",
-		author: "NTKhang",
+		version: "2.0.0",
+		author: "Zynx",
 		countDown: 5,
 		role: 0,
 		description: {
-			vi: "Xem số lượng tin nhắn của tất cả thành viên hoặc bản thân (tính từ lúc bot vào nhóm)",
-			en: "View the number of messages of all members or yourself (since the bot joined the group)"
+			en: "View message statistics of group members"
 		},
 		category: "box chat",
 		guide: {
-			vi: "   {pn}: dùng để xem số lượng tin nhắn của bạn"
-				+ "\n   {pn} @tag: dùng để xem số lượng tin nhắn của những người được tag"
-				+ "\n   {pn} all: dùng để xem số lượng tin nhắn của tất cả thành viên",
-			en: "   {pn}: used to view the number of messages of you"
-				+ "\n   {pn} @tag: used to view the number of messages of those tagged"
-				+ "\n   {pn} all: used to view the number of messages of all members"
+			en: "{pn}: View your message rank\n" +
+				"{pn} @tag: View tagged member stats\n" +
+				"{pn} all: View all member rankings\n" +
+				"{pn} all 2: View ranking page 2"
 		}
 	},
 
 	langs: {
-		vi: {
-			count: "Số tin nhắn của các thành viên:",
-			endMessage: "Những người không có tên trong danh sách là chưa gửi tin nhắn nào.",
-			page: "Trang [%1/%2]",
-			reply: "Phản hồi tin nhắn này kèm số trang để xem tiếp",
-			result: "%1 hạng %2 với %3 tin nhắn",
-			yourResult: "Bạn đứng hạng %1 và đã gửi %2 tin nhắn trong nhóm này",
-			invalidPage: "Số trang không hợp lệ"
-		},
 		en: {
-			count: "Number of messages of members:",
-			endMessage: "Those who do not have a name in the list have not sent any messages.",
-			page: "Page [%1/%2]",
-			reply: "Reply to this message with the page number to view more",
-			result: "%1 rank %2 with %3 messages",
-			yourResult: "You are ranked %1 and have sent %2 messages in this group",
-			invalidPage: "Invalid page number"
+			title: "🏆 Group Message Rankings",
+			end: "\n\n📌 Members not listed have 0 messages.",
+			page: "\n\n📄 Page %1/%2",
+			reply: "\n↩️ Reply with a page number to continue.",
+			result: "🏅 %1 | Rank #%2 | %3 messages",
+			yourResult: "🏆 Your Rank: #%1\n💬 Total Messages: %2",
+			invalidPage: "❌ Invalid page number.",
+			notFound: "❌ Member statistics not found.",
+			noData: "📭 No message statistics available.",
+			error: "❌ Something went wrong while retrieving statistics."
 		}
 	},
 
-	onStart: async function ({ args, threadsData, message, event, api, commandName, getLang }) {
-		const { threadID, senderID } = event;
-		const threadData = await threadsData.get(threadID);
-		const { members } = threadData;
-		const usersInGroup = (await api.getThreadInfo(threadID)).participantIDs;
-		let arraySort = [];
-		for (const user of members) {
-			if (!usersInGroup.includes(user.userID))
-				continue;
-			const charac = "️️️️️️️️️️️️️️️️️"; // This character is banned from facebook chat (it is not an empty string)
-			arraySort.push({
-				name: user.name.includes(charac) ? `Uid: ${user.userID}` : user.name,
-				count: user.count,
-				uid: user.userID
+	onStart: async function ({
+		args,
+		threadsData,
+		message,
+		event,
+		api,
+		commandName,
+		getLang
+	}) {
+		try {
+			const { threadID, senderID } = event;
+			const threadData = await threadsData.get(threadID);
+			const members = threadData?.members || [];
+			const groupInfo = await api.getThreadInfo(threadID);
+			const participantIDs = groupInfo?.participantIDs || [];
+
+			const hiddenChar = "️️️️️️️️️️️️️️️️️";
+
+			let ranking = members
+				.filter(user => participantIDs.includes(user.userID))
+				.map(user => ({
+					name: user.name?.includes(hiddenChar)
+						? `UID: ${user.userID}`
+						: (user.name || `UID: ${user.userID}`),
+					count: Number(user.count) || 0,
+					uid: user.userID
+				}));
+
+			ranking.sort((a, b) =>
+				b.count - a.count ||
+				a.name.localeCompare(b.name)
+			);
+
+			ranking.forEach((item, index) => {
+				item.stt = index + 1;
 			});
-		}
-		let stt = 1;
-		arraySort.sort((a, b) => b.count - a.count);
-		arraySort.map(item => item.stt = stt++);
 
-		if (args[0]) {
-			if (args[0].toLowerCase() == "all") {
-				let msg = getLang("count");
-				const endMessage = getLang("endMessage");
-				for (const item of arraySort) {
-					if (item.count > 0)
-						msg += `\n${item.stt}/ ${item.name}: ${item.count}`;
-				}
+			// SELF
+			if (!args[0]) {
+				const user = ranking.find(item => item.uid == senderID);
 
-				if ((msg + endMessage).length > 19999) {
-					msg = "";
-					let page = parseInt(args[1]);
-					if (isNaN(page))
-						page = 1;
-					const splitPage = global.utils.splitPage(arraySort, 50);
-					arraySort = splitPage.allPage[page - 1];
-					for (const item of arraySort) {
-						if (item.count > 0)
-							msg += `\n${item.stt}/ ${item.name}: ${item.count}`;
+				if (!user)
+					return message.reply(getLang("notFound"));
+
+				return message.reply(
+					getLang("yourResult", user.stt, user.count)
+				);
+			}
+
+			// TAGGED USERS
+			if (event.mentions && Object.keys(event.mentions).length) {
+				let output = "";
+
+				for (const uid of Object.keys(event.mentions)) {
+					const user = ranking.find(item => item.uid == uid);
+
+					if (!user) {
+						output += `\n❌ UID ${uid}: No statistics`;
+						continue;
 					}
-					msg += getLang("page", page, splitPage.totalPage)
-						+ `\n${getLang("reply")}`
-						+ `\n\n${endMessage}`;
 
-					return message.reply(msg, (err, info) => {
-						if (err)
-							return message.err(err);
-						global.GoatBot.onReply.set(info.messageID, {
-							commandName,
-							messageID: info.messageID,
-							splitPage,
-							author: senderID
-						});
+					output += "\n" +
+						getLang("result", user.name, user.stt, user.count);
+				}
+
+				return message.reply(output || getLang("notFound"));
+			}
+
+			// ALL MEMBERS
+			if (args[0].toLowerCase() === "all") {
+				const pageSize = 50;
+				const totalPage = Math.max(
+					1,
+					Math.ceil(ranking.length / pageSize)
+				);
+
+				let page = parseInt(args[1]) || 1;
+
+				if (page < 1 || page > totalPage)
+					return message.reply(getLang("invalidPage"));
+
+				const showPage = page => {
+					const items = ranking.slice(
+						(page - 1) * pageSize,
+						page * pageSize
+					);
+
+					let output = getLang("title");
+
+					for (const item of items) {
+						if (item.count > 0) {
+							output += `\n${item.stt}. ${item.name}: ${item.count}`;
+						}
+					}
+
+					output += getLang("page", page, totalPage);
+					output += getLang("reply");
+					output += getLang("end");
+
+					return output;
+				};
+
+				if (totalPage === 1)
+					return message.reply(showPage(1));
+
+				return message.reply(showPage(page), (err, info) => {
+					if (err)
+						return message.err(err);
+
+					global.GoatBot.onReply.set(info.messageID, {
+						commandName,
+						author: senderID,
+						ranking,
+						pageSize,
+						totalPage
 					});
-				}
-				message.reply(msg);
+				});
 			}
-			else if (event.mentions) {
-				let msg = "";
-				for (const id in event.mentions) {
-					const findUser = arraySort.find(item => item.uid == id);
-					msg += `\n${getLang("result", findUser.name, findUser.stt, findUser.count)}`;
-				}
-				message.reply(msg);
-			}
+
+			return message.reply(
+				"📊 Usage:\n" +
+				"• count\n" +
+				"• count @tag\n" +
+				"• count all\n" +
+				"• count all 2"
+			);
 		}
-		else {
-			const findUser = arraySort.find(item => item.uid == senderID);
-			return message.reply(getLang("yourResult", findUser.stt, findUser.count));
+		catch (error) {
+			console.error(error);
+			return message.reply(getLang("error"));
 		}
 	},
 
-	onReply: ({ message, event, Reply, commandName, getLang }) => {
-		const { senderID, body } = event;
-		const { author, splitPage } = Reply;
-		if (author != senderID)
-			return;
-		const page = parseInt(body);
-		if (isNaN(page) || page < 1 || page > splitPage.totalPage)
-			return message.reply(getLang("invalidPage"));
-		let msg = getLang("count");
-		const endMessage = getLang("endMessage");
-		const arraySort = splitPage.allPage[page - 1];
-		for (const item of arraySort) {
-			if (item.count > 0)
-				msg += `\n${item.stt}/ ${item.name}: ${item.count}`;
-		}
-		msg += getLang("page", page, splitPage.totalPage)
-			+ "\n" + getLang("reply")
-			+ "\n\n" + endMessage;
-		message.reply(msg, (err, info) => {
-			if (err)
-				return message.err(err);
-			message.unsend(Reply.messageID);
-			global.GoatBot.onReply.set(info.messageID, {
-				commandName,
-				messageID: info.messageID,
-				splitPage,
-				author: senderID
+	onReply: async function ({
+		message,
+		event,
+		Reply,
+		commandName,
+		getLang
+	}) {
+		try {
+			if (event.senderID != Reply.author)
+				return;
+
+			const page = parseInt(event.body);
+
+			if (
+				isNaN(page) ||
+				page < 1 ||
+				page > Reply.totalPage
+			)
+				return message.reply(getLang("invalidPage"));
+
+			const { ranking, pageSize, totalPage } = Reply;
+
+			const items = ranking.slice(
+				(page - 1) * pageSize,
+				page * pageSize
+			);
+
+			let output = getLang("title");
+
+			for (const item of items) {
+				if (item.count > 0)
+					output += `\n${item.stt}. ${item.name}: ${item.count}`;
+			}
+
+			output += getLang("page", page, totalPage);
+			output += getLang("reply");
+			output += getLang("end");
+
+			message.reply(output, (err, info) => {
+				if (err)
+					return message.err(err);
+
+				message.unsend(Reply.messageID);
+
+				global.GoatBot.onReply.set(info.messageID, {
+					commandName,
+					author: event.senderID,
+					ranking,
+					pageSize,
+					totalPage
+				});
 			});
-		});
+		}
+		catch (error) {
+			console.error(error);
+			message.reply(getLang("error"));
+		}
 	},
 
-	onChat: async ({ usersData, threadsData, event }) => {
-		const { senderID, threadID } = event;
-		const members = await threadsData.get(threadID, "members");
-		const findMember = members.find(user => user.userID == senderID);
-		if (!findMember) {
-			members.push({
-				userID: senderID,
-				name: await usersData.getName(senderID),
-				nickname: null,
-				inGroup: true,
-				count: 1
-			});
+	onChat: async function ({
+		usersData,
+		threadsData,
+		event
+	}) {
+		try {
+			const { senderID, threadID } = event;
+
+			if (!senderID || !threadID)
+				return;
+
+			let members = await threadsData.get(threadID, "members");
+
+			if (!Array.isArray(members))
+				members = [];
+
+			let member = members.find(
+				user => user.userID == senderID
+			);
+
+			if (!member) {
+				members.push({
+					userID: senderID,
+					name: await usersData.getName(senderID),
+					nickname: null,
+					inGroup: true,
+					count: 1
+				});
+			}
+			else {
+				member.count = (Number(member.count) || 0) + 1;
+				member.inGroup = true;
+			}
+
+			await threadsData.set(threadID, members, "members");
 		}
-		else
-			findMember.count += 1;
-		await threadsData.set(threadID, members, "members");
+		catch (error) {
+			console.error("[Zynx Count] onChat:", error);
+		}
 	}
-
 };
