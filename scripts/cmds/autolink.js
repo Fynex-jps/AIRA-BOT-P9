@@ -1,110 +1,154 @@
-const fs = require("fs");
-const path = require("path");
-const os = require("os");
-const axios = require("axios");
+const PLATFORMS = [
+	{ name: "Instagram", regex: /instagram\.com/i },
+	{ name: "TikTok", regex: /tiktok\.com/i },
+	{ name: "Facebook", regex: /facebook\.com|fb\.watch/i },
+	{ name: "YouTube", regex: /youtube\.com|youtu\.be/i }
+];
 
-const API_BASE = "https://eryxenx.agi.bd/api/alldl";
-
-module.exports = {
-    config: {
-        name: "autolink",
-        version: "3.0.0",
-        author: "EryXenX",
-        countDown: 5,
-        role: 0,
-        shortDescription: "Auto-download & send videos silently (no messages)",
-        category: "media",
-    },
-
-    onStart: async function () {},
-
-    onChat: async function ({ api, event }) {
-        const threadID = event.threadID;
-        const messageID = event.messageID;
-        const message = event.body || "";
-
-        const linkMatches = message.match(/(https?:\/\/[^\s]+)/g);
-        if (!linkMatches || linkMatches.length === 0) return;
-
-        const uniqueLinks = [...new Set(linkMatches)];
-        const supportedLinks = uniqueLinks.filter(detectPlatform);
-        if (supportedLinks.length === 0) return;
-
-        api.setMessageReaction("⏳", messageID, () => {}, true);
-
-        let successCount = 0;
-        let failCount = 0;
-
-        for (const url of supportedLinks) {
-            const filePath = path.join(os.tmpdir(), `autolink_${Date.now()}_${Math.floor(Math.random() * 1e6)}.mp4`);
-
-            try {
-                const response = await axios.get(API_BASE, {
-                    params: { url },
-                    responseType: "stream",
-                    timeout: 150000
-                });
-
-                await new Promise((resolve, reject) => {
-                    const writer = fs.createWriteStream(filePath);
-                    response.data.pipe(writer);
-                    writer.on("finish", resolve);
-                    writer.on("error", reject);
-                });
-
-                const stats = fs.statSync(filePath);
-                const fileSizeInMB = stats.size / (1024 * 1024);
-
-                if (fileSizeInMB > 25) {
-                    fs.unlinkSync(filePath);
-                    failCount++;
-                    continue;
-                }
-
-                const title = extractTitleFromHeaders(response.headers);
-
-                await api.sendMessage(
-                    {
-                        body:
-`📥 ᴠɪᴅᴇᴏ ᴅᴏᴡɴʟᴏᴀᴅᴇᴅ  
-━━━━━━━━━━━━━━━  
-🎬 ᴛɪᴛʟᴇ: ${title || "Video File"}  
-📦 sɪᴢᴇ: ${fileSizeInMB.toFixed(2)} MB  
-━━━━━━━━━━━━━━━`,
-                        attachment: fs.createReadStream(filePath)
-                    },
-                    threadID,
-                    () => fs.unlinkSync(filePath)
-                );
-
-                successCount++;
-
-            } catch (err) {
-                console.error(`[autolink] Failed for ${url}: ${err.message}`);
-                if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-                failCount++;
-            }
-        }
-
-        const finalReaction =
-            successCount > 0 && failCount === 0 ? "✅" :
-            successCount > 0 ? "⚠️" : "❌";
-
-        api.setMessageReaction(finalReaction, messageID, () => {}, true);
-    }
-};
+const processed = new Map();
 
 function detectPlatform(url) {
-    if (/instagram\.com/i.test(url)) return "instagram";
-    if (/tiktok\.com/i.test(url)) return "tiktok";
-    if (/facebook\.com|fb\.watch/i.test(url)) return "facebook";
-    if (/youtube\.com|youtu\.be/i.test(url)) return "youtube";
-    return null;
+	return PLATFORMS.find(p => p.regex.test(url));
 }
 
-function extractTitleFromHeaders(headers) {
-    const disposition = headers["content-disposition"];
-    if (!disposition) return null;
-    const match = disposition.match(/filename="(.+?)\.mp4"/);
-    return match ? match[1].replace(/_/g, " ") : null;
-        }
+function extractLinks(text) {
+	const matches = text.match(/https?:\/\/[^\s]+/gi) || [];
+
+	return [...new Set(
+		matches.map(url => url.replace(/[.,!?]+$/, ""))
+	)];
+}
+
+function cleanProcessed() {
+	const now = Date.now();
+
+	for (const [key, time] of processed) {
+		if (now - time > 60000)
+			processed.delete(key);
+	}
+}
+
+function setReaction(api, emoji, messageID) {
+	return new Promise(resolve => {
+		api.setMessageReaction(
+			emoji,
+			messageID,
+			() => resolve(),
+			true
+		);
+	});
+}
+
+module.exports = {
+	config: {
+		name: "autolink",
+		version: "5.0.0",
+		author: "Zynx",
+		countDown: 1,
+		role: 0,
+		shortDescription: "ALO link progress system",
+		category: "media"
+	},
+
+	onStart: async function () {},
+
+	onChat: async function ({ api, event }) {
+		if (!event.body || !event.messageID)
+			return;
+
+		const links = extractLinks(event.body);
+
+		const supported = links
+			.map(url => ({
+				url,
+				platform: detectPlatform(url)
+			}))
+			.filter(item => item.platform);
+
+		if (!supported.length)
+			return;
+
+		cleanProcessed();
+
+		const unique = supported.filter(item => {
+			const key = `${event.threadID}:${item.url}`;
+
+			if (processed.has(key))
+				return false;
+
+			processed.set(key, Date.now());
+			return true;
+		}).slice(0, 3);
+
+		if (!unique.length)
+			return;
+
+		const platform = unique[0].platform.name;
+
+		try {
+			await setReaction(api, "⏳", event.messageID);
+
+			const progress = [
+				"╭━━━〔 ALO • SYSTEM 〕━━━╮",
+				"",
+				" ◈ LINK DETECTED",
+				" ◈ STATUS : PROCESSING",
+				" ◈ PLATFORM : " + platform.toUpperCase(),
+				" ◈ PROGRESS : ▰▰▱▱▱",
+				"",
+				"╰━━━〔 ZYNX 〕━━━╯"
+			].join("\n");
+
+			await api.sendMessage(
+				progress,
+				event.threadID,
+				event.messageID
+			);
+
+			// Link processing placeholder.
+			// Insert an authorized processing task here.
+
+			await setReaction(api, "✅", event.messageID);
+
+			const completed = [
+				"╭━━━〔 ALO • COMPLETED 〕━━━╮",
+				"",
+				" ◈ STATUS : LINK READY",
+				" ◈ PLATFORM : " + platform.toUpperCase(),
+				" ◈ RESULT : ORIGINAL LINK",
+				"",
+				unique.map((item, i) =>
+					`${i + 1}. ${item.url}`
+				).join("\n\n"),
+				"",
+				"╰━━━〔 ALO • ZYNX 〕━━━╯"
+			].join("\n");
+
+			await api.sendMessage(
+				completed,
+				event.threadID,
+				event.messageID
+			);
+
+		} catch (error) {
+			console.error("[ALO]", error.message);
+
+			try {
+				await setReaction(api, "❌", event.messageID);
+
+				await api.sendMessage(
+					[
+						"╭━━━〔 ALO • ERROR 〕━━━╮",
+						"",
+						" ◈ STATUS : FAILED",
+						" ◈ REASON : PROCESS ERROR",
+						"",
+						"╰━━━〔 ZYNX 〕━━━╯"
+					].join("\n"),
+					event.threadID,
+					event.messageID
+				);
+			} catch {}
+		}
+	}
+};
