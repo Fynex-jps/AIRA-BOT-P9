@@ -8,7 +8,7 @@ module.exports = {
     name: "marry",
     aliases: ["biye", "wedding"],
     version: "2.0",
-    author: "ZYNX AI",
+    author: "ZYNX",
     countDown: 5,
     role: 0,
     shortDescription: "Marry someone",
