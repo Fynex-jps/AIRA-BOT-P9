@@ -5,10 +5,10 @@ const path = require("path");
 module.exports = {
   config: {
     name: "owner",
-    version: "1.3.0",
-    author: "Mᴏʜᴀᴍᴍᴀᴅ Aᴋᴀsʜ",
+    version: "2.0.0",
+    author: "Zynx",
     role: 0,
-    shortDescription: "Owner information with image",
+    shortDescription: "Stylish owner information",
     category: "Information",
     guide: {
       en: "owner"
@@ -16,25 +16,34 @@ module.exports = {
   },
 
   onStart: async function ({ api, event }) {
-    const ownerText = 
-`╭─ 👑 Oᴡɴᴇʀ Iɴғᴏ 👑 ─╮
-│ 👤 Nᴀᴍᴇ       : Mᴏʜᴀᴍᴍᴀᴅ Aᴋᴀsʜ
-│ 🧸 Nɪᴄᴋ       : Aᴋᴀsʜ
-│ 🎂 Aɢᴇ        : 18+
-│ 💘 Rᴇʟᴀᴛɪᴏɴ : Sɪɴɢʟᴇ
-│ 🎓 Pʀᴏғᴇssɪᴏɴ : Sᴛᴜᴅᴇɴᴛ
-│ 📚 Eᴅᴜᴄᴀᴛɪᴏɴ : Iɴᴛᴇʀ 2ɴᴅ Yᴇᴀʀ
-│ 🏡 Lᴏᴄᴀᴛɪᴏɴ : 𝐃𝐡𝐚𝐤𝐚 - 𝐆𝐚𝐳𝐢𝐩𝐮𝐫
-├─ 🔗 Cᴏɴᴛᴀᴄᴛ ─╮
-│ 📘 Facebook  : fb.com/akashx404 
-│ 💬 Messenger: m.me/akashx404 
-│ 📞 WhatsApp  : wa.me/01933165880
-╰────────────────╯`;
+    const ownerText = `
+╭━━━〔 👑 OWNER PROFILE 〕━━━╮
+┃
+┃  ✦ Name     : Zynx Shihab
+┃  ✦ Nickname : Shihab
+┃  ✦ Age      : 20+
+┃  ✦ Status   : Single
+┃  ✦ Role     : Student
+┃  ✦ Study    : 🚯
+┃  ✦ Location : Dhaka - Noagaon
+┃
+╰━━━━━━━━━━━━━━━━━━━━━━╯
+
+╭━━━〔 ⚡ ABOUT OWNER 〕━━━╮
+┃
+┃  • Bot Developer
+┃  • Messenger Bot Creator
+┃  • Technology Enthusiast
+┃
+╰━━━━━━━━━━━━━━━━━━━━━━╯
+
+     『  』
+`;
 
     const cacheDir = path.join(__dirname, "cache");
     const imgPath = path.join(cacheDir, "owner.jpg");
 
-    if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir);
+    await fs.ensureDir(cacheDir);
 
     const imgLink = "https://i.imgur.com/1G4ZhU7.jpeg";
 
@@ -45,12 +54,15 @@ module.exports = {
           attachment: fs.createReadStream(imgPath)
         },
         event.threadID,
-        () => fs.unlinkSync(imgPath),
+        () => {
+          if (fs.existsSync(imgPath))
+            fs.unlinkSync(imgPath);
+        },
         event.messageID
       );
     };
 
-    request(encodeURI(imgLink))
+    request(imgLink)
       .pipe(fs.createWriteStream(imgPath))
       .on("close", send);
   }
