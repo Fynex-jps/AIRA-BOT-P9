@@ -1,179 +1,159 @@
 const axios = require("axios");
-const yts = require("yt-search");
-const fs = require("fs");
+const fs = require("fs-extra");
 const path = require("path");
+const yts = require("yt-search");
+const ytdl = require("ytdl-core");
+const { createCanvas, loadImage, registerFont } = require("canvas");
 
-const CACHE_DIR = path.join(__dirname, "cache");
-const SONG_API_BASE = "https://eryxenx.agi.bd/api/song";
+module.exports = {
+  config: {
+    name: "sing",
+    aliases: ["song", "music", "play"],
+    version: "2.0",
+    author: "ZYNX",
+    countDown: 10,
+    role: 0,
+    shortDescription: "Search song & play voice",
+    longDescription: "Song search kore canvas card e 10 ta list dibe, select korle voice pathabe",
+    category: "music",
+    guide: "{pn} <song name>\nExample: {pn} tum se hi"
+  },
 
-async function fetchSongInfo(videoUrl) {
-	const infoRes = await axios.get(SONG_API_BASE, {
-		params: { url: videoUrl },
-		timeout: 60000
-	});
+  onStart: async function ({ api, event, args, message }) {
+    if (!args.length) return message.reply("🎵 Song er nam dao!\nExample: !sing tum se hi");
 
-	const data = infoRes.data;
-	if (!data?.success || !data?.downloadUrl) {
-		throw new Error(data?.error || "downloadUrl paoa jayni API response e");
-	}
-	return data;
-}
+    const query = args.join(" ");
+    const searchMsg = await message.reply(`🔍 Searching: ${query}...`);
 
-async function streamDownloadToFile(dlUrl, filePath) {
-	if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true });
+    try {
+      const search = await yts(query);
+      const results = search.videos.slice(0, 10);
+      if (!results.length) return message.reply("❌ Song pawa jay nai!");
 
-	const response = await axios.get(dlUrl, {
-		responseType: "stream",
-		timeout: 300000,
-		maxContentLength: Infinity,
-		maxBodyLength: Infinity,
-		headers: {
-			"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1"
-		}
-	});
+      // ===== CANVAS PREMIUM CARD =====
+      const width = 800, height = 1050;
+      const canvas = createCanvas(width, height);
+      const ctx = canvas.getContext("2d");
 
-	const contentType = response.headers["content-type"] || "";
-	const isValid = contentType.includes("video") || contentType.includes("audio") || contentType.includes("octet-stream");
+      // Background - Premium Dark
+      const grad = ctx.createLinearGradient(0, 0, 0, height);
+      grad.addColorStop(0, "#0f0f1e");
+      grad.addColorStop(1, "#1a0b2e");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, width, height);
 
-	if (!isValid) {
-		let bodyText = "";
-		try {
-			const chunks = [];
-			for await (const chunk of response.data) {
-				chunks.push(chunk);
-				if (Buffer.concat(chunks).length > 2000) break;
-			}
-			bodyText = Buffer.concat(chunks).toString("utf-8").slice(0, 500);
-		} catch (_) {}
+      // Top Border Glow
+      ctx.fillStyle = "#a855f7";
+      ctx.fillRect(0, 0, width, 6);
 
-		throw new Error(
-			`Invalid content received from downloadUrl (type: ${contentType})` +
-			(bodyText ? ` — upstream said: "${bodyText.trim()}"` : "")
-		);
-	}
+      // Title
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 42px Arial";
+      ctx.fillText("🤖 ZYNX AI MUSIC", 30, 65);
+      ctx.fillStyle = "#a855f7";
+      ctx.font = "24px Arial";
+      ctx.fillText(`Search: ${query.slice(0, 35)}`, 30, 105);
 
-	const writer = fs.createWriteStream(filePath);
+      // Line
+      ctx.fillStyle = "#2d2d44";
+      ctx.fillRect(30, 125, width - 60, 2);
 
-	await new Promise((resolve, reject) => {
-		response.data.pipe(writer);
-		let failed = false;
-		const onError = (err) => {
-			if (failed) return;
-			failed = true;
-			writer.close();
-			fs.unlink(filePath, () => {});
-			reject(err);
-		};
-		response.data.on("error", onError);
-		writer.on("error", onError);
-		writer.on("close", () => { if (!failed) resolve(); });
-	});
+      // List - 10 ta song
+      let y = 175;
+      for (let i = 0; i < results.length; i++) {
+        const v = results[i];
+        // Card BG
+        ctx.fillStyle = i % 2 === 0 ? "#1e1e35" : "#252542";
+        ctx.fillRect(30, y - 35, width - 60, 72);
 
-	const stats = fs.statSync(filePath);
-	if (stats.size < 1024) {
-		fs.unlink(filePath, () => {});
-		throw new Error(`Downloaded file too small (${stats.size} bytes) — corrupt ba failed download`);
-	}
-}
+        // Number Circle
+        ctx.fillStyle = "#a855f7";
+        ctx.beginPath();
+        ctx.arc(70, y, 26, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#fff";
+        ctx.font = "bold 26px Arial";
+        ctx.textAlign = "center";
+        ctx.fillText(`${i + 1}`, 70, y + 9);
+        ctx.textAlign = "left";
 
-function extractApiErrorMessage(err) {
-	const raw = err.response?.data;
+        // Title - choto kore
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 26px Arial";
+        let title = v.title.length > 42 ? v.title.slice(0, 42) + "..." : v.title;
+        ctx.fillText(title, 115, y - 2);
 
-	if (raw && typeof raw === "object" && !Buffer.isBuffer(raw)) {
-		if (raw.error) return raw.error;
-		if (raw.message) return raw.message;
-	}
+        // Channel + Duration
+        ctx.fillStyle = "#a0a0b8";
+        ctx.font = "20px Arial";
+        ctx.fillText(`${v.author.name.slice(0, 30)} • ${v.timestamp}`, 115, y + 24);
 
-	if (raw) {
-		try {
-			const text = Buffer.isBuffer(raw) ? raw.toString("utf-8") : String(raw);
-			const parsed = JSON.parse(text);
-			if (parsed?.error) return parsed.error;
-			if (parsed?.message) return parsed.message;
-		} catch (_) {}
-	}
+        y += 88;
+      }
 
-	return err.message;
-}
+      // Footer
+      ctx.fillStyle = "#a855f7";
+      ctx.font = "bold 22px Arial";
+      ctx.textAlign = "center";
+      ctx.fillText("Reply with number (1-10) to play song 🎵", width / 2, height - 20);
 
-function tempFilePath(ext) {
-	if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true });
-	return path.join(CACHE_DIR, `sing_${Date.now()}_${Math.floor(Math.random() * 1e4)}.${ext}`);
-}
+      const imgPath = path.join(__dirname, "cache", `sing_${event.senderID}.png`);
+      await fs.ensureDir(path.join(__dirname, "cache"));
+      fs.writeFileSync(imgPath, canvas.toBuffer("image/png"));
 
-async function sendWithRetry(message, msg, retries = 2) {
-	for (let i = 0; i <= retries; i++) {
-		try {
-			return await message.reply(msg);
-		} catch (err) {
-			const is408 = err?.error === 408 || String(err?.message || err).includes("408");
-			if (is408 && i < retries) {
-				console.warn(`[sing] Upload timeout, retrying (${i + 1}/${retries})...`);
-				await new Promise(r => setTimeout(r, 2000));
-				continue;
-			}
-			throw err;
-		}
-	}
-}
+      api.unsendMessage(searchMsg.messageID);
 
-function react(api, messageID, emoji) {
-	try {
-		api.setMessageReaction(emoji, messageID, () => {}, true);
-	} catch (_) {}
-}
+      return message.reply({
+        body: `🎵 𝐙𝐘𝐍𝐗 𝐀𝐈 𝐌𝐔𝐒𝐈𝐂\n━━━━━━━━━━━━\n🔍 Search: ${query}\n\nReply koro 1-10 er moddhe number diye!\nExample: 1`,
+        attachment: fs.createReadStream(imgPath)
+      }, (err, info) => {
+        // Reply handle er jonno save
+        global.GoatBot.onReply.set(info.messageID, {
+          commandName: "sing",
+          messageID: info.messageID,
+          author: event.senderID,
+          results: results
+        });
+        // Image delete
+        setTimeout(() => fs.unlinkSync(imgPath), 5000);
+      });
 
-module.exports.config = {
-	name: "sing",
-	aliases: ["song"],
-	version: "2.0.0",
-	author: "EryXenX",
-	countDown: 5,
-	role: 0,
-	shortDescription: "YouTube theke gaan download",
-	longDescription: "Song name diye sorasori mp3 download kore pathay",
-	category: "media",
-	guide: {
-		en: "{pn} <song name>\nExample: {pn} mann mera"
-	}
-};
+    } catch (e) {
+      console.log(e);
+      return message.reply("❌ Error hoise! Abar try koro!");
+    }
+  },
 
-module.exports.onStart = async function ({ api, event, args, message }) {
-	const { messageID } = event;
-	const query = args.join(" ").trim();
+  onReply: async function ({ api, event, Reply, message }) {
+    const { results, author } = Reply;
+    if (event.senderID !== author) return;
 
-	if (!query) {
-		return message.reply("❌ Song name den.\nExample: sing mann mera");
-	}
+    const num = parseInt(event.body.trim());
+    if (isNaN(num) || num < 1 || num > 10) {
+      return message.reply("❌ 1-10 er moddhe number dao!");
+    }
 
-	react(api, messageID, "⏳");
+    const video = results[num - 1];
+    const wait = await message.reply(`🎵 Downloading: ${video.title}...\nEktu wait koro! ⏳`);
 
-	let file;
-	try {
-		const search = await yts(query);
-		const video = search.videos?.[0];
-		if (!video) {
-			react(api, messageID, "❌");
-			return message.reply(`❌ "${query}" er kono result paoa jayni`);
-		}
+    try {
+      const audioPath = path.join(__dirname, "cache", `song_${event.senderID}.mp3`);
+      const stream = ytdl(video.url, { filter: "audioonly", quality: "highestaudio" });
+      const write = fs.createWriteStream(audioPath);
+      stream.pipe(write);
 
-		const info = await fetchSongInfo(video.url);
-		file = tempFilePath("mp3");
-		await streamDownloadToFile(info.downloadUrl, file);
+      write.on("finish", async () => {
+        api.unsendMessage(wait.messageID);
+        await message.reply({
+          body: `🎵 𝐍𝐨𝐰 𝐏𝐥𝐚𝐲𝐢𝐧𝐠\n\n🎶 Title: ${video.title}\n👤 Channel: ${video.author.name}\n⏱️ Duration: ${video.timestamp}\n\n🤖 Powered by ZYNX AI`,
+          attachment: fs.createReadStream(audioPath)
+        });
+        setTimeout(() => fs.unlinkSync(audioPath), 10000);
+      });
 
-		await sendWithRetry(message, {
-			body: `🎶 ${info.title || video.title}\n🕒 ${video.timestamp}`,
-			attachment: fs.createReadStream(file)
-		});
-
-		react(api, messageID, "✅");
-	} catch (err) {
-		console.error(err);
-		react(api, messageID, "❌");
-		return message.reply("❌ Download failed: " + extractApiErrorMessage(err));
-	} finally {
-		if (file) {
-			try { fs.unlinkSync(file); } catch (e) { console.error("[sing] cleanup error:", e.message); }
-		}
-	}
+    } catch (e) {
+      console.log(e);
+      return message.reply("❌ Song download hoy nai! Abar try koro!");
+    }
+  }
 };
