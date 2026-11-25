@@ -65,7 +65,7 @@ module.exports = {
     name: "say",
     aliases: ["tts", "voice", "speak"],
     version: "4.0",
-    author: "Custom",
+    author: "ZYNX",
     countDown: 3,
     role: 0,
     shortDescription: {
