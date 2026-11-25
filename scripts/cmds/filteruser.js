@@ -1,125 +1,198 @@
+
 function sleep(time) {
-	return new Promise((resolve) => setTimeout(resolve, time));
+	return new Promise(resolve => setTimeout(resolve, time));
 }
 
 module.exports = {
 	config: {
 		name: "filteruser",
-		version: "1.6",
-		author: "NTKhang",
-		countDown: 5,
+		version: "2.0.0",
+		author: "Zynx",
+		countDown: 10,
 		role: 1,
 		description: {
-			vi: "lọc thành viên nhóm theo số tin nhắn hoặc bị khóa acc",
-			en: "filter group members by number of messages or locked account"
+			en: "Preview and filter group members by message count or unavailable accounts"
 		},
 		category: "box chat",
 		guide: {
-			vi: "   {pn} [<số tin nhắn> | die]",
-			en: "   {pn} [<number of messages> | die]"
+			en: "{pn} <minimum messages>\n{pn} die"
 		}
 	},
 
 	langs: {
-		vi: {
-			needAdmin: "⚠️ | Vui lòng thêm bot làm quản trị viên của box để sử dụng lệnh này",
-			confirm: "⚠️ | Bạn có chắc chắn muốn xóa thành viên nhóm có số tin nhắn nhỏ hơn %1 không?\nThả cảm xúc bất kì vào tin nhắn này để xác nhận",
-			kickByBlock: "✅ | Đã xóa thành công %1 thành viên bị khóa acc",
-			kickByMsg: "✅ | Đã xóa thành công %1 thành viên có số tin nhắn nhỏ hơn %2",
-			kickError: "❌ | Đã xảy ra lỗi không thể kick %1 thành viên:\n%2",
-			noBlock: "✅ | Không có thành viên nào bị khóa acc",
-			noMsg: "✅ | Không có thành viên nào có số tin nhắn nhỏ hơn %1"
-		},
 		en: {
-			needAdmin: "⚠️ | Please add the bot as a group admin to use this command",
-			confirm: "⚠️ | Are you sure you want to delete group members with less than %1 messages?\nReact to this message to confirm",
-			kickByBlock: "✅ | Successfully removed %1 members unavailable account",
-			kickByMsg: "✅ | Successfully removed %1 members with less than %2 messages",
-			kickError: "❌ | An error occurred and could not kick %1 members:\n%2",
-			noBlock: "✅ | There are no members who are locked acc",
-			noMsg: "✅ | There are no members with less than %1 messages"
+			needAdmin: "⚠️ The bot must be a group administrator.",
+			invalid: "❌ Usage: filteruser <number> or filteruser die",
+			empty: "✅ No eligible members found.",
+			preview: "⚠️ Zynx FilterUser\n\nMode: %1\nCandidates: %2\n\n%3\n\nReact to this message to confirm removal.\nOnly the first 10 candidates will be processed.",
+			cancel: "❌ No eligible candidates.",
+			done: "✅ Filter completed\n\nRemoved: %1\nFailed: %2\n\n%3",
+			unauthorized: "❌ Only the person who requested this operation can confirm.",
+			expired: "❌ Confirmation expired or unavailable."
 		}
 	},
 
-	onStart: async function ({ api, args, threadsData, message, event, commandName, getLang }) {
-		const threadData = await threadsData.get(event.threadID);
-		if (!threadData.adminIDs.includes(api.getCurrentUserID()))
-			return message.reply(getLang("needAdmin"));
+	onStart: async function ({
+		api,
+		args,
+		threadsData,
+		message,
+		event,
+		commandName,
+		getLang
+	}) {
+		try {
+			const threadID = event.threadID;
+			const threadData = await threadsData.get(threadID);
+			const botID = api.getCurrentUserID();
 
-		if (!isNaN(args[0])) {
-			message.reply(getLang("confirm", args[0]), (err, info) => {
-				global.GoatBot.onReaction.set(info.messageID, {
-					author: event.senderID,
-					messageID: info.messageID,
-					minimum: Number(args[0]),
-					commandName
-				});
+			if (!threadData.adminIDs.some(id => id == botID))
+				return message.reply(getLang("needAdmin"));
+
+			if (!args[0])
+				return message.SyntaxError();
+
+			let candidates = [];
+			let mode = "";
+
+			// MESSAGE COUNT FILTER
+			if (!isNaN(args[0])) {
+				const minimum = Number(args[0]);
+
+				if (!Number.isInteger(minimum) || minimum < 0)
+					return message.reply(getLang("invalid"));
+
+				mode = `Less than ${minimum} messages`;
+
+				candidates = (threadData.members || []).filter(member =>
+					(Number(member.count) || 0) < minimum &&
+					member.inGroup === true &&
+					member.userID != botID &&
+					!threadData.adminIDs.some(id => id == member.userID)
+				);
+			}
+
+			// UNAVAILABLE ACCOUNT FILTER
+			else if (args[0].toLowerCase() === "die") {
+				mode = "Unavailable-account filter (unverified status)";
+
+				const info = await api.getThreadInfo(threadID);
+				const users = info.userInfo || [];
+
+				candidates = users
+					.filter(user =>
+						user.type !== "User" &&
+						!info.adminIDs.some(id => id == user.id) &&
+						user.id != botID
+					)
+					.map(user => ({
+						userID: user.id,
+						name: user.name || user.id
+					}));
+			}
+			else {
+				return message.reply(getLang("invalid"));
+			}
+
+			if (!candidates.length)
+				return message.reply(getLang("empty"));
+
+			// Safety cap per confirmation
+			const limited = candidates.slice(0, 10);
+
+			const names = limited.map((member, i) =>
+				`${i + 1}. ${member.name || member.userID}`
+			).join("\n");
+
+			const preview = await message.reply(
+				getLang("preview", mode, candidates.length, names)
+			);
+
+			if (!preview?.messageID)
+				return;
+
+			global.GoatBot.onReaction.set(preview.messageID, {
+				commandName,
+				author: event.senderID,
+				threadID,
+				candidates: limited,
+				mode
 			});
 		}
-		else if (args[0] == "die") {
-			const threadData = await api.getThreadInfo(event.threadID);
-			const membersBlocked = threadData.userInfo.filter(user => user.type !== "User");
-			const errors = [];
-			const success = [];
-			for (const user of membersBlocked) {
-				if (user.type !== "User" && !threadData.adminIDs.some(id => id == user.id)) {
-					try {
-						await api.removeUserFromGroup(user.id, event.threadID);
-						success.push(user.id);
-					}
-					catch (e) {
-						errors.push(user.name);
-					}
-					await sleep(700);
-				}
-			}
-
-			let msg = "";
-			if (success.length > 0)
-				msg += `${getLang("kickByBlock", success.length)}\n`;
-			if (errors.length > 0)
-				msg += `${getLang("kickError", errors.length, errors.join("\n"))}\n`;
-			if (msg == "")
-				msg += getLang("noBlock");
-			message.reply(msg);
+		catch (error) {
+			console.error("[Zynx FilterUser]", error);
+			message.reply("❌ Failed to create filter preview.");
 		}
-		else
-			message.SyntaxError();
 	},
 
-	onReaction: async function ({ api, Reaction, event, threadsData, message, getLang }) {
-		const { minimum = 1, author } = Reaction;
-		if (event.userID != author)
-			return;
-		const threadData = await threadsData.get(event.threadID);
-		const botID = api.getCurrentUserID();
-		const membersCountLess = threadData.members.filter(member =>
-			member.count < minimum
-			&& member.inGroup == true
-			// ignore bot and admin box
-			&& member.userID != botID
-			&& !threadData.adminIDs.some(id => id == member.userID)
-		);
-		const errors = [];
-		const success = [];
-		for (const member of membersCountLess) {
-			try {
-				await api.removeUserFromGroup(member.userID, event.threadID);
-				success.push(member.userID);
-			}
-			catch (e) {
-				errors.push(member.name);
-			}
-			await sleep(700);
-		}
+	onReaction: async function ({
+		api,
+		Reaction,
+		event,
+		threadsData,
+		message,
+		getLang
+	}) {
+		try {
+			if (event.userID != Reaction.author)
+				return message.reply(getLang("unauthorized"));
 
-		let msg = "";
-		if (success.length > 0)
-			msg += `${getLang("kickByMsg", success.length, minimum)}\n`;
-		if (errors.length > 0)
-			msg += `${getLang("kickError", errors.length, errors.join("\n"))}\n`;
-		if (msg == "")
-			msg += getLang("noMsg", minimum);
-		message.reply(msg);
+			const threadID = Reaction.threadID;
+			const threadData = await threadsData.get(threadID);
+			const botID = api.getCurrentUserID();
+
+			if (!threadData.adminIDs.some(id => id == botID))
+				return message.reply(getLang("needAdmin"));
+
+			const candidates = Reaction.candidates || [];
+
+			if (!candidates.length)
+				return message.reply(getLang("expired"));
+
+			const success = [];
+			const errors = [];
+
+			for (const member of candidates) {
+				// Recheck admins immediately before removal
+				const freshInfo = await api.getThreadInfo(threadID);
+				const admins = freshInfo.adminIDs || [];
+
+				if (
+					member.userID == botID ||
+					admins.some(id => id == member.userID)
+				) {
+					errors.push(`${member.name}: protected`);
+					continue;
+				}
+
+				try {
+					await api.removeUserFromGroup(
+						member.userID,
+						threadID
+					);
+					success.push(member.name || member.userID);
+				}
+				catch (error) {
+					errors.push(member.name || member.userID);
+				}
+
+				await sleep(1000);
+			}
+
+			return message.reply(
+				getLang(
+					"done",
+					success.length,
+					errors.length,
+					errors.length
+						? "Failed:\n" + errors.join("\n")
+						: "All selected operations completed."
+				)
+			);
+		}
+		catch (error) {
+			console.error("[Zynx FilterUser Reaction]", error);
+			message.reply("❌ Removal operation failed.");
+		}
 	}
 };
