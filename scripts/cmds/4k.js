@@ -44,7 +44,7 @@ module.exports = {
       message.reaction("⏳", event.messageID);
 
       // Configure a compatible image-enhancement API here.
-      const API_URL = "https://YOUR_API_DOMAIN/api/hd";
+      const API_URL = "https://imageupscaler.tools/api/v1/upscale";
 
       const response = await axios.get(API_URL, {
         params: { url: imgUrl },
