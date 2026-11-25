@@ -6,191 +6,348 @@ const cheerio = require("cheerio");
 const { configCommands } = global.GoatBot;
 const { log } = global.utils;
 
-function getDomain(url) {
-  const regex = /^(?:https?:\/\/)?(?:[^@\n]+@)?(?:www\.)?([^:/\n]+)/im;
-  const match = url.match(regex);
-  return match ? match[1] : null;
-}
+const CMD_DIR = path.join(process.cwd(), "scripts", "cmds");
+const MAX_CODE_SIZE = 512 * 1024; // 512 KB
 
 function isURL(str) {
-  try {
-    new URL(str);
-    return true;
-  } catch {
-    return false;
-  }
+	try {
+		const url = new URL(str);
+		return url.protocol === "https:" || url.protocol === "http:";
+	} catch {
+		return false;
+	}
 }
 
 function extractUrlFromText(text) {
-  const match = text.match(/https?:\/\/[^\s]+/i);
-  return match ? match[0] : null;
+	const match = text.match(/https?:\/\/[^\s<>"']+/i);
+	return match ? match[0].replace(/[),.]+$/, "") : null;
 }
 
-async function fetchCodeFromUrl(url) {
-  const domain = getDomain(url);
-  let fixedUrl = url;
-
-  if (domain === "pastebin.com" && !url.includes("/raw/")) {
-    fixedUrl = url.replace("pastebin.com/", "pastebin.com/raw/");
-  }
-
-  if (domain === "github.com" && url.includes("/blob/")) {
-    fixedUrl = url
-      .replace("github.com", "raw.githubusercontent.com")
-      .replace("/blob/", "/");
-  }
-
-  try {
-    const res = await axios.get(fixedUrl);
-    let code = res.data;
-
-    if (domain === "savetext.net") {
-      const $ = cheerio.load(code);
-      code = $("#content").text().trim();
-    }
-
-    return code;
-  } catch {
-    return null;
-  }
+function getDomain(url) {
+	try {
+		return new URL(url).hostname.toLowerCase();
+	} catch {
+		return null;
+	}
 }
 
 function extractCommandName(code) {
-  const nameMatch = code.match(/name\s*:\s*["']([^"']+)["']/);
-  return nameMatch ? nameMatch[1].trim() + ".js" : null;
+	const match = code.match(
+		/\bname\s*:\s*["']([^"']+)["']/
+	);
+
+	if (!match) return null;
+
+	const name = match[1].trim();
+
+	if (!/^[a-zA-Z0-9_-]+$/.test(name))
+		return null;
+
+	return name + ".js";
+}
+
+function validateFileName(fileName) {
+	return (
+		typeof fileName === "string" &&
+		/^[a-zA-Z0-9_-]+\.js$/.test(fileName)
+	);
+}
+
+async function fetchCodeFromUrl(url) {
+	try {
+		if (!isURL(url))
+			return null;
+
+		const domain = getDomain(url);
+		let fixedUrl = url;
+
+		if (domain === "pastebin.com") {
+			fixedUrl = url.replace(
+				/^https?:\/\/pastebin\.com\/(?!raw\/)/i,
+				"https://pastebin.com/raw/"
+			);
+		}
+
+		if (
+			domain === "github.com" &&
+			url.includes("/blob/")
+		) {
+			fixedUrl = url
+				.replace("github.com", "raw.githubusercontent.com")
+				.replace("/blob/", "/");
+		}
+
+		const response = await axios.get(fixedUrl, {
+			timeout: 10000,
+			maxContentLength: MAX_CODE_SIZE,
+			maxBodyLength: MAX_CODE_SIZE,
+			responseType: "text",
+			headers: {
+				"User-Agent": "GoatBot-Installer"
+			}
+		});
+
+		let code = response.data;
+
+		if (typeof code !== "string")
+			return null;
+
+		if (domain === "savetext.net") {
+			const $ = cheerio.load(code);
+			code = $("#content").text().trim();
+		}
+
+		if (
+			!code ||
+			code.length > MAX_CODE_SIZE
+		)
+			return null;
+
+		return code;
+	} catch (err) {
+		log.err("install", err.message);
+		return null;
+	}
+}
+
+function validateCode(code) {
+	if (typeof code !== "string" || !code.trim())
+		return false;
+
+	if (code.length > MAX_CODE_SIZE)
+		return false;
+
+	try {
+		new Function(code);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+async function installCommand({
+	rawCode,
+	fileName,
+	api
+}) {
+	if (!validateFileName(fileName))
+		return {
+			status: "error",
+			error: "Invalid file name."
+		};
+
+	if (!validateCode(rawCode))
+		return {
+			status: "error",
+			error: "Invalid JavaScript code."
+		};
+
+	await fs.ensureDir(CMD_DIR);
+
+	const filePath = path.join(CMD_DIR, fileName);
+
+	// Write to a temporary file first
+	const tempPath = filePath + ".tmp";
+
+	try {
+		await fs.writeFile(tempPath, rawCode, "utf8");
+		await fs.rename(tempPath, filePath);
+	} catch (err) {
+		await fs.remove(tempPath);
+		return {
+			status: "error",
+			error: err.message
+		};
+	}
+
+	const load = global.utils.loadScripts(
+		"cmds",
+		fileName.replace(/\.js$/i, ""),
+		log,
+		configCommands,
+		api
+	);
+
+	if (load.status === "success") {
+		return {
+			status: "success"
+		};
+	}
+
+	return {
+		status: "error",
+		error: load.error?.message || "Unknown error"
+	};
 }
 
 module.exports = {
-  config: {
-    name: "install",
-    version: "3.0",
-    author: "Rx Abdullah",
-    countDown: 3,
-    role: 2,
-    hasPrefix: false,
-    description: "Install command via reply / code / url",
-    category: "owner"
-  },
+	config: {
+		name: "install",
+		version: "4.0",
+		author: "Zynx",
+		countDown: 1,
+		role: 2,
+		hasPrefix: false,
+		description: "Install command via code or URL",
+		category: "owner"
+	},
 
-  onStart: async function ({ args, message, event, api }) {
+	onStart: async function ({
+		args,
+		message,
+		event,
+		api
+	}) {
+		let rawCode = "";
+		let fileName = "";
 
-    let rawCode = "";
-    let fileName = "";
+		// Reply method
+		if (event.messageReply?.body) {
+			const replyText = event.messageReply.body.trim();
+			const url = extractUrlFromText(replyText);
 
-    if (event.messageReply?.body) {
-      const replyText = event.messageReply.body.trim();
-      const url = extractUrlFromText(replyText);
+			if (url) {
+				rawCode = await fetchCodeFromUrl(url);
 
-      if (url) {
-        rawCode = await fetchCodeFromUrl(url);
-        if (!rawCode) return message.reply(
-          "✖ Failed to fetch code from URL.\n" +
-          "Please check the link and try again."
-        );
-      } else {
-        rawCode = replyText;
-      }
+				if (!rawCode)
+					return message.reply(
+						"❌ Failed to fetch code from URL."
+					);
+			} else {
+				rawCode = replyText;
+			}
 
-      fileName = extractCommandName(rawCode);
-    }
+			fileName = extractCommandName(rawCode);
+		}
 
-    else if (args[0] && isURL(args[0])) {
-      rawCode = await fetchCodeFromUrl(args[0]);
-      if (!rawCode) return message.reply(
-        "✖ Invalid or unreachable URL.\n" +
-        "Make sure the link is accessible and try again."
-      );
+		// URL method
+		else if (args[0] && isURL(args[0])) {
+			rawCode = await fetchCodeFromUrl(args[0]);
 
-      fileName = extractCommandName(rawCode);
-    }
+			if (!rawCode)
+				return message.reply(
+					"❌ Invalid or unreachable URL."
+				);
 
-    else if (args.length >= 2 && args[0].endsWith(".js")) {
-      fileName = args[0];
-      rawCode = args.slice(1).join(" ");
-    }
+			fileName = extractCommandName(rawCode);
+		}
 
-    if (!rawCode)
-      return message.reply(
-        "⚠ No code provided.\n\n" +
-        "Usage:\n" +
-        "• Reply to a message containing code or URL\n" +
-        "• Provide a raw URL directly\n" +
-        "• install <name.js> <code>"
-      );
+		// Direct code method
+		else if (
+			args.length >= 2 &&
+			args[0].endsWith(".js")
+		) {
+			fileName = args[0];
+			rawCode = args.slice(1).join(" ");
+		}
 
-    if (!fileName)
-      return message.reply(
-        "✖ Could not detect command name.\n" +
-        "Make sure the code has a valid name field."
-      );
+		if (!rawCode)
+			return message.reply(
+				"⚠️ No code provided.\n\n" +
+				"Usage:\n" +
+				"• Reply to code or URL\n" +
+				"• install https://raw-link\n" +
+				"• install command.js code"
+			);
 
-    const filePath = path.join(process.cwd(), "scripts", "cmds", fileName);
+		if (!fileName)
+			return message.reply(
+				"❌ Command name not detected."
+			);
 
-    if (fs.existsSync(filePath)) {
-      return message.reply(
-        `⚠ ${fileName} already exists.\n\n` +
-        "React to this message to overwrite and reinstall.",
-        (err, info) => {
-          global.GoatBot.onReaction.set(info.messageID, {
-            commandName: "install",
-            author: event.senderID,
-            data: { rawCode, fileName }
-          });
-        }
-      );
-    }
+		if (!validateFileName(fileName))
+			return message.reply(
+				"❌ Invalid command filename."
+			);
 
-    fs.writeFileSync(filePath, rawCode);
+		if (!validateCode(rawCode))
+			return message.reply(
+				"❌ Invalid JavaScript syntax."
+			);
 
-    const load = global.utils.loadScripts(
-      "cmds",
-      fileName.replace(".js", ""),
-      log,
-      configCommands,
-      api
-    );
+		await fs.ensureDir(CMD_DIR);
 
-    if (load.status === "success") {
-      return message.reply(
-        `✅ Installed: ${fileName}\n` +
-        `📌 Status: Loaded & Ready`
-      );
-    } else {
-      return message.reply(
-        `✖ Installation failed: ${fileName}\n` +
-        `⚠ Error: ${load.error?.message || "Unknown error"}`
-      );
-    }
-  },
+		const filePath = path.join(CMD_DIR, fileName);
 
-  onReaction: async function ({ Reaction, event, message, api }) {
+		// Existing file check
+		if (await fs.pathExists(filePath)) {
+			return message.reply(
+				`⚠️ ${fileName} already exists.\n\nReact to this message to overwrite.`,
+				(err, info) => {
+					if (err || !info) return;
 
-    if (event.userID !== Reaction.author) return;
+					global.GoatBot.onReaction.set(
+						info.messageID,
+						{
+							commandName: "install",
+							author: event.senderID,
+							data: {
+								rawCode,
+								fileName
+							}
+						}
+					);
+				}
+			);
+		}
 
-    const { rawCode, fileName } = Reaction.data;
+		const result = await installCommand({
+			rawCode,
+			fileName,
+			api
+		});
 
-    const filePath = path.join(process.cwd(), "scripts", "cmds", fileName);
+		if (result.status === "success") {
+			return message.reply(
+				`✅ Installed: ${fileName}\n` +
+				`📌 Status: Loaded & Ready`
+			);
+		}
 
-    fs.writeFileSync(filePath, rawCode);
+		return message.reply(
+			`❌ Installation failed: ${fileName}\n` +
+			`⚠️ Error: ${result.error}`
+		);
+	},
 
-    const load = global.utils.loadScripts(
-      "cmds",
-      fileName.replace(".js", ""),
-      log,
-      configCommands,
-      api
-    );
+	onReaction: async function ({
+		Reaction,
+		event,
+		message,
+		api
+	}) {
+		if (!Reaction || !Reaction.data)
+			return;
 
-    if (load.status === "success") {
-      message.reply(
-        `✅ Overwritten & Reloaded: ${fileName}\n` +
-        `📌 Status: Loaded & Ready`
-      );
-    } else {
-      message.reply(
-        `✖ Overwrite failed: ${fileName}\n` +
-        `⚠ Error: ${load.error?.message || "Unknown error"}`
-      );
-    }
-  }
+		if (event.userID !== Reaction.author)
+			return;
+
+		const { rawCode, fileName } = Reaction.data;
+
+		if (!validateFileName(fileName))
+			return message.reply("❌ Invalid filename.");
+
+		if (!validateCode(rawCode))
+			return message.reply("❌ Invalid JavaScript code.");
+
+		const filePath = path.join(CMD_DIR, fileName);
+
+		const result = await installCommand({
+			rawCode,
+			fileName,
+			api
+		});
+
+		if (result.status === "success") {
+			return message.reply(
+				`✅ Overwritten & Reloaded: ${fileName}\n` +
+				`📌 Status: Loaded & Ready`
+			);
+		}
+
+		return message.reply(
+			`❌ Overwrite failed: ${fileName}\n` +
+			`⚠️ Error: ${result.error}`
+		);
+	}
 };
