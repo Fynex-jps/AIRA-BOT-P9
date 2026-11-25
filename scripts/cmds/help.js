@@ -6,10 +6,10 @@ module.exports = {
   config: {
     name: "help",
     aliases: ["menu", "commands"],
-    version: "6.4",
-    author: "EryXenX",
+    version: "6.5",
+    author: "Zynx",
     shortDescription: "Show all commands",
-    longDescription: "Show all commands in clean UI",
+    longDescription: "Show all commands in Zynx UI",
     category: "system",
     guide: "{pn}help [command name]"
   },
@@ -43,18 +43,25 @@ module.exports = {
         return map[c] || c;
       }).join("");
 
-    const cleanCategoryName = (text) => text ? text.toLowerCase() : "others";
+    const cleanCategoryName = (text) =>
+      text ? text.toLowerCase() : "others";
 
     if (args[0]) {
       const cmdName = args[0].toLowerCase();
       const cmd =
         allCommands.get(cmdName) ||
-        [...allCommands.values()].find(c => c.config.aliases?.includes(cmdName));
+        [...allCommands.values()].find(c =>
+          c.config.aliases?.includes(cmdName)
+        );
 
       if (!cmd)
         return message.reply(
-`❌ ${fancyFont(`Command '${cmdName}' not found!`)}
-➤ Try ${prefix}help to see full list`
+`╭━━━━━━━━━━━━━━━━━━╮
+   𝐙𝐘𝐍𝐗 • 𝐒𝐘𝐒𝐓𝐄𝐌
+╰━━━━━━━━━━━━━━━━━━╯
+
+✘ ${fancyFont(`Command '${cmdName}' not found!`)}
+➤ Try ${prefix}help to view all commands`
         );
 
       const usage = typeof cmd.config.guide === "string"
@@ -62,17 +69,24 @@ module.exports = {
         : cmd.config.name;
 
       const infoMsg =
-`┏━━━━━━━━━━━━━┓
- 🧩 𝐂𝐌𝐃 𝐈𝐍𝐅𝐎
-┗━━━━━━━━━━━━━┛
- ✦ Name     : ${cmd.config.name}
- ✦ Aliases  : ${cmd.config.aliases?.join(", ") || "None"}
- ✦ Category : ${categoryFont((cmd.config.category || "Others").toUpperCase())}
- ✦ Version  : v${cmd.config.version || "1.0"}
- ✦ Author   : ${cmd.config.author || "Unknown"}
- ✦ Usage    : ${prefix}${usage}
-━━━━━━━━━━━━━━━
- 📝 ${(cmd.config.longDescription || cmd.config.shortDescription || "No description")}`;
+`╭━━━━━━━━━━━━━━━━━━╮
+   ✧ 𝐙𝐘𝐍𝐗 𝐂𝐌𝐃 𝐈𝐍𝐅𝐎 ✧
+╰━━━━━━━━━━━━━━━━━━╯
+
+❖ Name      : ${fancyFont(cmd.config.name)}
+❖ Aliases   : ${cmd.config.aliases?.join(", ") || "None"}
+❖ Category  : ${categoryFont((cmd.config.category || "Others").toUpperCase())}
+❖ Version   : v${cmd.config.version || "1.0"}
+❖ Author    : ${cmd.config.author || "Unknown"}
+
+╭─────〔 𝐔𝐒𝐀𝐆𝐄 〕─────╮
+  ${prefix}${usage}
+╰━━━━━━━━━━━━━━━━━━╯
+
+✧ Description:
+${cmd.config.longDescription || cmd.config.shortDescription || "No description"}
+
+⌁ 𝐏𝐎𝐖𝐄𝐑𝐄𝐃 𝐁𝐘 𝐙𝐘𝐍𝐗`;
 
       return message.reply(infoMsg);
     }
@@ -86,21 +100,33 @@ module.exports = {
     }
 
     let msg =
-`╭─ 𝐂𝐎𝐌𝐌𝐀𝐍𝐃𝐒 𝐌𝐄𝐍𝐔
-├ Prefix : ${prefix}
-├ Total  : ${allCommands.size}
-├ Author : EryXenX\n`;
+`╭━━━━━━━━━━━━━━━━━━╮
+     ✧ 𝐙𝐘𝐍𝐗 𝐌𝐄𝐍𝐔 ✧
+╰━━━━━━━━━━━━━━━━━━╯
+
+❖ Prefix  : ${prefix}
+❖ Commands: ${allCommands.size}
+❖ System  : 𝐙𝐘𝐍𝐗
+
+`;
 
     for (const cat of Object.keys(categories).sort()) {
       const catTitle = categoryFont(cat.toUpperCase());
-      msg += `\n┌─ ${catTitle} ─┐\n`;
+
+      msg += `╭─────〔 ${catTitle} 〕─────╮\n`;
+
       for (const cmdName of categories[cat].sort()) {
-        msg += `│ ⎙ ${fancyFont(cmdName)}\n`;
+        msg += `  ⌁ ${fancyFont(cmdName)}\n`;
       }
-      msg += `└─────────────┘\n`;
+
+      msg += `╰━━━━━━━━━━━━━━━━━━╯\n`;
     }
 
-    msg += `\n╰─ Use: ${prefix}help <command>`;
+    msg += `
+╭━━━━━━━━━━━━━━━━━━╮
+⌁ ${prefix}help <command>
+⌁ 𝐏𝐎𝐖𝐄𝐑𝐄𝐃 𝐁𝐘 𝐙𝐘𝐍𝐗
+╰━━━━━━━━━━━━━━━━━━╯`;
 
     const gifURLs = [
       "https://i.imgur.com/Xw6JTfn.gif",
@@ -108,7 +134,9 @@ module.exports = {
       "https://i.imgur.com/KQBcxOV.gif"
     ];
 
-    const randomGifURL = gifURLs[Math.floor(Math.random() * gifURLs.length)];
+    const randomGifURL =
+      gifURLs[Math.floor(Math.random() * gifURLs.length)];
+
     const gifFolder = path.join(__dirname, "cache");
 
     if (!fs.existsSync(gifFolder))
@@ -130,12 +158,15 @@ module.exports = {
 function downloadGif(url, dest) {
   return new Promise((resolve, reject) => {
     const file = fs.createWriteStream(dest);
+
     https.get(url, (res) => {
       if (res.statusCode !== 200) {
         fs.unlink(dest, () => {});
-        return reject();
+        return reject(new Error(`HTTP ${res.statusCode}`));
       }
+
       res.pipe(file);
+
       file.on("finish", () => file.close(resolve));
     }).on("error", (err) => {
       fs.unlink(dest, () => {});
