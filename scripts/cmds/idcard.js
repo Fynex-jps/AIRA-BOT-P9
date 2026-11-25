@@ -8,7 +8,7 @@ module.exports = {
     name: "idcard",
     aliases: ["id", "nid", "funid", "card"],
     version: "2.0",
-    author: "ZYNX AI",
+    author: "ZYNX",
     countDown: 5,
     role: 0,
     shortDescription: "Fun ID Card banaw",
