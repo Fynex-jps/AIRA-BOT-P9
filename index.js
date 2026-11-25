@@ -35,7 +35,7 @@ let restartTimes = [];
 function startProject() {
 	// No `shell: true`: passing an args array through a shell is deprecated
 	// (DEP0190) and the arguments would not be escaped.
-	const child = spawn(process.execPath, ["EryXenX.js"], {
+	const child = spawn(process.execPath, ["ZYNX.js"], {
 		cwd: __dirname,
 		stdio: "inherit"
 	});
