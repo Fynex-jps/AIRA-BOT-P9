@@ -19,21 +19,19 @@ module.exports = {
     const ownerText = `
 ╭━━━〔 👑 OWNER PROFILE 〕━━━╮
 ┃
-┃  ✦ Name     : Zynx Shihab
-┃  ✦ Nickname : Shihab
+┃  ✦ Name     : APON 
+┃  ✦ Nickname : LUCKY STRIKE 
 ┃  ✦ Age      : 20+
-┃  ✦ Status   : Single
-┃  ✦ Role     : Student
-┃  ✦ Study    : 🚯
-┃  ✦ Location : Dhaka - Noagaon
+┃  ✦ Role     : ADMIN
+┃  ✦ Study    : SSC complicated 
+┃  ✦ Location : Dhaka 
 ┃
 ╰━━━━━━━━━━━━━━━━━━━━━━╯
 
 ╭━━━〔 ⚡ ABOUT OWNER 〕━━━╮
 ┃
 ┃  • Bot Developer
-┃  • Messenger Bot Creator
-┃  • Technology Enthusiast
+┃  • unemployment 
 ┃
 ╰━━━━━━━━━━━━━━━━━━━━━━╯
 
